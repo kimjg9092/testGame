@@ -1,0 +1,25 @@
+node_modules/
+dist/
+out/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/
+
+# Capacitor-generated native projects (recreated by CI via `cap add android`)
+android/
+ios/
+
+# Local build output
+build/
+*.apk
+*.aab

@@ -1,0 +1,24 @@
+{
+  "name": "inner-gate",
+  "version": "0.2.0",
+  "description": "Gesture-based 2D defense game (portrait mobile build, JS-only logic).",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "cap:add:android": "cap add android",
+    "cap:sync": "cap sync android",
+    "cap:open:android": "cap open android",
+    "android:debug": "cap sync android && cd android && gradlew.bat assembleDebug",
+    "py:install": "py -m pip install -r python/requirements.txt || python -m pip install -r python/requirements.txt"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "@capacitor/cli": "^6.1.2"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/android": "^6.1.2"
+  }
+}

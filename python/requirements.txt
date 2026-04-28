@@ -1,0 +1,7 @@
+# Phase 1 — core IPC
+websockets>=12.0
+
+# Phase 2 — uncomment when MediaPipe / sensor work begins
+# mediapipe>=0.10.14
+# opencv-python>=4.10.0
+# numpy>=1.26.0

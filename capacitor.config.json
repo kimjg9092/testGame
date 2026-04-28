@@ -1,0 +1,13 @@
+{
+  "appId": "com.innergate.app",
+  "appName": "Inner Gate",
+  "webDir": "renderer",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  }
+}
