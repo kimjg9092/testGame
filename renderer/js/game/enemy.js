@@ -1,20 +1,40 @@
 'use strict';
 
 /**
- * Enemy entity. Pure data + per-tick movement toward the caster (cx,cy).
- * Coordinates are in canvas pixel space.
+ * Enemy entity with kind-based behavior.
+ *
+ * Kinds:
+ *   'standard'  — hex, baseline HP / speed / score (100)
+ *   'fast'      — triangle, 1 HP, fast, score 100
+ *   'tank'      — square, 3 HP, slow, score 200
+ *   'mana_orb'  — small filled circle, 1 HP, slow drift. NO contact damage
+ *                 (vanishes on reaching the core), gives +25 MP on kill,
+ *                 score 50.
  */
 
+export const ENEMY_KINDS = {
+  standard: { r: 14, hp: 1, speed: 70,  shape: 6, score: 100, dmg: 1, manaReward: 0,  color: '#ff5a8a' },
+  fast:     { r: 11, hp: 1, speed: 150, shape: 3, score: 100, dmg: 1, manaReward: 0,  color: '#ffaa44' },
+  tank:     { r: 20, hp: 3, speed: 38,  shape: 4, score: 200, dmg: 1, manaReward: 0,  color: '#cc3344' },
+  mana_orb: { r: 10, hp: 1, speed: 32,  shape: 0, score: 50,  dmg: 0, manaReward: 25, color: '#5fa8ff' },
+};
+
 export class Enemy {
-  constructor({ id, x, y, r, hp, speed, shape }) {
+  constructor({ id, x, y, kind = 'standard' }) {
+    const proto = ENEMY_KINDS[kind] || ENEMY_KINDS.standard;
     this.id = id | 0;
     this.x = +x;
     this.y = +y;
-    this.r = Number.isFinite(r) ? r : 14;
-    this.hp = Number.isFinite(hp) && hp > 0 ? hp : 1;
-    this.maxHp = this.hp;
-    this.speed = Number.isFinite(speed) ? speed : 60;
-    this.shape = (shape | 0) || 6;
+    this.kind = kind in ENEMY_KINDS ? kind : 'standard';
+    this.r = proto.r;
+    this.hp = proto.hp;
+    this.maxHp = proto.hp;
+    this.speed = proto.speed;
+    this.shape = proto.shape;
+    this.color = proto.color;
+    this.scoreReward = proto.score;
+    this.contactDmg = proto.dmg;
+    this.manaReward = proto.manaReward;
     this.alive = true;
   }
 

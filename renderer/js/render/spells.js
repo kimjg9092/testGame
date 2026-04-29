@@ -167,6 +167,23 @@ export class SpellFX {
           this.effects.push(new ProjectileEffect(ox, oy, t[0], t[1], MAGENTA));
         }
       }
+    } else if (spell === 'ultimate') {
+      // Big shockwave plus per-target bolts in a fanned-out cascade.
+      this.effects.push(new ShockwaveEffect(ox, oy, 320));
+      const targets = (Array.isArray(hits) && hits.length)
+        ? hits.map(h => [h.x, h.y])
+        : (Array.isArray(g.targets) ? g.targets : []);
+      for (const t of targets) {
+        if (Array.isArray(t) && Number.isFinite(t[0]) && Number.isFinite(t[1])) {
+          this.effects.push(new ProjectileEffect(ox, oy, t[0], t[1], GOLD));
+        }
+      }
+    } else if (spell === 'tap') {
+      const tx = (Array.isArray(hits) && hits[0] && Number.isFinite(hits[0].x))
+        ? hits[0].x : ox + 200;
+      const ty = (Array.isArray(hits) && hits[0] && Number.isFinite(hits[0].y))
+        ? hits[0].y : oy;
+      this.effects.push(new ProjectileEffect(ox, oy, tx, ty, '#7dffa6'));
     }
     // 'shield' has no transient effect — Caster renders the persistent ring.
 

@@ -7,6 +7,8 @@ import { Caster } from './render/caster.js';
 import { SpellFX } from './render/spells.js';
 import { SequenceUI } from './render/sequence.js';
 import { GameOverScreen } from './render/gameover.js';
+import { HelpOverlay } from './render/help.js';
+import { FloatingTextField } from './render/floating-text.js';
 import { GameState } from './game/game-state.js';
 import {
   judge as judgePattern,
@@ -28,10 +30,12 @@ const STATE = {
   particles: new ParticleField(),
   scene: new Scene(),
   caster: new Caster(),
+  floats: new FloatingTextField(),
   spellFx: null,
   sequence: null,
   gameOverScreen: null,
-  pendingCast: null,    // { id, label, payload, expected, deadline, manaCost }
+  help: null,
+  pendingCast: null,
   lastFrame: 0,
 };
 
@@ -98,26 +102,45 @@ function generateButtons(game, n) {
   return out;
 }
 
-function castSpellNow(label, payload, manaCost, geometry, hits) {
+function castSpellNow(label, manaCost, geometry, hits) {
   const game = STATE.game;
   const ox = game.cx, oy = game.cy;
   STATE.spellFx.cast(label, ox, oy, geometry, hits);
   STATE.caster.triggerCast();
-  const applied = game.applyHits(hits);
+  const result = game.applyHits(hits);
+  for (const h of result.hits) STATE.floats.damage(h.x, h.y, h.dmg);
   if (label === 'shield') {
     const dur = (geometry && Number.isFinite(geometry.duration)) ? geometry.duration : 3.0;
     game.activateShield(dur);
   }
   game.clearSlow();
   setStatus(hits.length
-    ? `${label.toUpperCase()}  hit×${hits.length}  dmg ${applied}  -${manaCost} MP`
+    ? `${label.toUpperCase()}  hit×${hits.length}  dmg ${result.totalApplied}  -${manaCost} MP`
     : `${label.toUpperCase()}  miss  -${manaCost} MP`);
+}
+
+function onTap({ x, y }) {
+  const game = STATE.game;
+  if (!game || game.gameOver) return;
+  if (STATE.help && STATE.help.isActive()) return;
+  if (STATE.sequence && STATE.sequence.isActive()) return;
+  if (STATE.gameOverScreen && STATE.gameOverScreen.isActive()) return;
+
+  const target = game.tapShoot(x, y);
+  if (target == null) {
+    setStatus('TAP miss');
+    return;
+  }
+  STATE.spellFx.cast('tap', game.cx, game.cy, {}, [{ id: target.id, x: target.x, y: target.y, dmg: 1 }]);
+  STATE.floats.damage(target.x, target.y, 1 * game.atkMul);
+  setStatus('TAP shot');
 }
 
 function onPattern(payload) {
   STATE.trail.reset();
   const game = STATE.game;
   if (game.gameOver) return;
+  if (STATE.help && STATE.help.isActive()) return;
 
   const origin = [game.cx, game.cy];
   const result = judgePattern(payload, game.enemies, origin, game.atkMul);
@@ -137,11 +160,10 @@ function onPattern(payload) {
       setStatus(`MISCAST: no_mana (${label})`);
       return;
     }
-    castSpellNow(label, payload, cost, result.geometry, result.hits);
+    castSpellNow(label, cost, result.geometry, result.hits);
     return;
   }
 
-  // Ultimate path: open the cast-sequence challenge.
   if (STATE.pendingCast && STATE.pendingCast.deadline > performance.now()) {
     setStatus(`MISCAST: busy`);
     return;
@@ -193,7 +215,7 @@ function onSequenceComplete({ id, order }) {
   }
   const origin = [game.cx, game.cy];
   const result = judgePattern(pending.payload, game.enemies, origin, game.atkMul);
-  castSpellNow(pending.label, pending.payload, pending.manaCost, result.geometry, result.hits);
+  castSpellNow(pending.label, pending.manaCost, result.geometry, result.hits);
 }
 
 function startRenderLoop() {
@@ -205,15 +227,14 @@ function startRenderLoop() {
     STATE.lastFrame = now;
 
     const game = STATE.game;
-    const { ctx, canvas, scene, caster, spellFx, particles, trail, sequence, gameOverScreen } = STATE;
+    const { ctx, canvas, scene, caster, spellFx, particles, trail,
+            sequence, gameOverScreen, help, floats } = STATE;
 
     if (game && !game.gameOver) game.tick(dt);
     if (game && game.gameOver && !gameOverScreen.isActive()) {
       const { rank } = saveScore({ name: 'PLAYER', score: game.score, level: game.level });
       gameOverScreen.show({
-        score: game.score,
-        level: game.level,
-        rank,
+        score: game.score, level: game.level, rank,
         scores: loadScores(),
         onRestart: () => {
           STATE.pendingCast = null;
@@ -238,6 +259,7 @@ function startRenderLoop() {
       caster.update(dt);
       spellFx.update(dt);
       particles.update();
+      floats.update(dt);
       if (sequence) sequence.update(dt);
 
       scene.drawBackground(ctx, w, h);
@@ -246,9 +268,11 @@ function startRenderLoop() {
       spellFx.draw(ctx);
       particles.draw(ctx);
       trail.draw(ctx);
+      floats.draw(ctx);
       if (sequence) sequence.draw(ctx);
-      scene.drawHUD(ctx, w, h);
+      scene.drawHUD(ctx, w, h, help);
       gameOverScreen.draw(ctx, w, h);
+      help.draw(ctx, w, h);
     }
     requestAnimationFrame(tick);
   };
@@ -258,6 +282,7 @@ function startRenderLoop() {
 function attachInput() {
   const tracker = new GestureTracker(STATE.canvas, {
     onStart: ({ x, y }) => {
+      if (STATE.help && STATE.help.isActive()) return;
       if (STATE.sequence && STATE.sequence.isActive()) return;
       STATE.trail.reset();
       STATE.trail.push(x, y);
@@ -265,10 +290,16 @@ function attachInput() {
     onPoint: ({ x, y }) => { STATE.trail.push(x, y); },
     onCancel: () => { STATE.trail.reset(); },
     onPattern,
+    onTap,
   });
   tracker.attach();
   STATE.tracker = tracker;
 
+  // Order matters for capture-phase listeners (registered in this order):
+  //   1) help     — owns ? button + close
+  //   2) sequence — owns numbered cast buttons
+  //   3) gameover — owns restart button
+  STATE.help = new HelpOverlay(STATE.canvas);
   STATE.sequence = new SequenceUI(STATE.canvas, onSequenceComplete);
   STATE.gameOverScreen = new GameOverScreen(STATE.canvas);
 }
@@ -278,10 +309,22 @@ function bootstrap() {
     setStatus('canvas init failed');
     return;
   }
-  STATE.game = new GameState(window.innerWidth, window.innerHeight);
+  STATE.game = new GameState(window.innerWidth, window.innerHeight, {
+    onKill: (x, y, _kind, combo) => {
+      STATE.particles.burst(x, y, 16, '#ff3a8c');
+      STATE.floats.combo(x, y, combo);
+    },
+    onMana: (x, y, gained) => { STATE.floats.mana(x, y, gained); },
+    onLevelUp: (level, x, y) => { STATE.floats.levelUp(x, y, level); },
+  });
   attachInput();
   startRenderLoop();
-  setStatus('READY');
+  setStatus('READY  —  탭: 기본 공격, 드래그: 스킬, ? : 도움말');
+
+  // First-launch help auto-open.
+  if (!HelpOverlay.seenBefore()) {
+    setTimeout(() => { if (STATE.help) STATE.help.show(); }, 400);
+  }
 }
 
 window.addEventListener('DOMContentLoaded', bootstrap);

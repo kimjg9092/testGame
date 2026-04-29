@@ -1,12 +1,12 @@
 'use strict';
 
 /**
- * Scene rendering — portrait-first HUD plus enemy / background layers.
- * Reads from a local GameState instance via setFromGame().
+ * Scene rendering — portrait HUD, multi-kind enemies, combo display.
+ * The HELP button is drawn here (hit-tested by the HelpOverlay capture
+ * listener so it works without piping click events through Scene).
  */
 
 const CYAN = '#6cf0ff';
-const ENEMY_COLOR = '#ff5a8a';
 const HOT = '#ffffff';
 const MANA_BLUE = '#5fa8ff';
 const MANA_LOW = '#ff5577';
@@ -25,6 +25,8 @@ export class Scene {
     this.coreHp = 1;
     this.maxCoreHp = 1;
     this.level = 1;
+    this.combo = 0;
+    this.comboMul = 1;
     this.shieldRemaining = 0;
     this.slowRemaining = 0;
     this.casterX = 270;
@@ -42,6 +44,8 @@ export class Scene {
     this.coreHp = game.coreHp;
     this.maxCoreHp = game.maxCoreHp;
     this.level = game.level;
+    this.combo = game.combo;
+    this.comboMul = game.comboMultiplier;
     this.shieldRemaining = game.shieldRemaining;
     this.slowRemaining = game.slowRemaining;
     this.casterX = game.cx;
@@ -52,7 +56,7 @@ export class Scene {
   computeDanger() {
     let nearest = Infinity;
     for (const e of this.enemies) {
-      if (e == null) continue;
+      if (e == null || (e.contactDmg | 0) <= 0) continue;
       const d = Math.hypot(e.x - this.casterX, e.y - this.casterY);
       if (d < nearest) nearest = d;
     }
@@ -82,36 +86,54 @@ export class Scene {
   drawEnemies(ctx) {
     if (ctx == null || this.enemies.length === 0) return;
     ctx.save();
-    ctx.shadowColor = ENEMY_COLOR;
-    ctx.shadowBlur = 14;
-    ctx.strokeStyle = ENEMY_COLOR;
-    ctx.lineWidth = 1.6;
     for (const e of this.enemies) {
       if (e == null || !Number.isFinite(e.x) || !Number.isFinite(e.y)) continue;
       const r = Number.isFinite(e.r) ? e.r : 14;
-      const sides = (e.shape | 0) || 6;
-      ctx.beginPath();
-      for (let i = 0; i <= sides; i++) {
-        const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
-        const px = e.x + Math.cos(a) * r;
-        const py = e.y + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      // tiny HP dot if damaged
-      if (Number.isFinite(e.maxHp) && e.maxHp > 1 && e.hp < e.maxHp) {
-        ctx.fillStyle = HOT;
-        ctx.shadowBlur = 6;
-        ctx.beginPath();
-        ctx.arc(e.x, e.y - r - 6, 2, 0, Math.PI * 2);
-        ctx.fill();
+      const sides = (e.shape | 0);
+      const color = e.color || '#ff5a8a';
+
+      ctx.shadowColor = color;
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.6;
+
+      if (sides <= 0) {
+        // Mana orb — soft filled circle with a glowing halo.
+        ctx.shadowBlur = 22;
+        ctx.globalAlpha = 0.35;
+        ctx.beginPath(); ctx.arc(e.x, e.y, r * 1.4, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.shadowBlur = 14;
+        ctx.beginPath(); ctx.arc(e.x, e.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = HOT;
+        ctx.shadowColor = HOT; ctx.shadowBlur = 8;
+        ctx.beginPath(); ctx.arc(e.x, e.y, r * 0.35, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let i = 0; i <= sides; i++) {
+          const a = (i / sides) * Math.PI * 2 - Math.PI / 2;
+          const px = e.x + Math.cos(a) * r;
+          const py = e.y + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // HP pip if multi-HP and damaged
+        if (Number.isFinite(e.maxHp) && e.maxHp > 1) {
+          const ratio = Math.max(0, e.hp / e.maxHp);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = 'rgba(255,255,255,0.2)';
+          ctx.fillRect(e.x - r, e.y - r - 6, r * 2, 2);
+          ctx.fillStyle = HOT;
+          ctx.fillRect(e.x - r, e.y - r - 6, r * 2 * ratio, 2);
+        }
       }
     }
     ctx.restore();
   }
 
-  drawHUD(ctx, w, _h) {
+  drawHUD(ctx, w, _h, helpOverlay) {
     if (ctx == null) return;
     ctx.save();
     ctx.font = 'bold 13px Consolas, monospace';
@@ -119,24 +141,31 @@ export class Scene {
     ctx.textBaseline = 'top';
 
     const padX = 14;
-    const topY = 56;  // leave room for the #status pill
+    const topY = 56;
 
-    // --- Top-left: LEVEL + SCORE -----------------------------------------
-    ctx.shadowColor = GOLD;
-    ctx.shadowBlur = 8;
+    // --- Top-left: LEVEL + SCORE + COMBO ---------------------------------
+    ctx.shadowColor = GOLD; ctx.shadowBlur = 8;
     ctx.fillStyle = GOLD;
     ctx.fillText(`LV ${this.level}`, padX, topY);
-    ctx.shadowColor = CYAN;
-    ctx.shadowBlur = 6;
+    ctx.shadowColor = CYAN; ctx.shadowBlur = 6;
     ctx.fillStyle = CYAN;
     ctx.fillText(`${this.score | 0} pts`, padX, topY + 18);
 
-    // --- Top-right: MP + HP bars (compact) -------------------------------
-    const barW = 130;
-    const barH = 6;
-    const rightX = w - padX - barW;
+    if (this.combo >= 2) {
+      ctx.shadowColor = GOLD; ctx.shadowBlur = 10;
+      ctx.fillStyle = GOLD;
+      ctx.font = 'bold 14px Consolas, monospace';
+      const txt = `x${this.combo}  (×${this.comboMul.toFixed(1)})`;
+      ctx.fillText(txt, padX, topY + 36);
+      ctx.font = 'bold 13px Consolas, monospace';
+    }
 
-    // MP
+    // --- Top-right: MP + HP bars (compact) -------------------------------
+    const helpReserved = 42;
+    const barW = 120;
+    const barH = 6;
+    const rightX = w - padX - barW - helpReserved;
+
     const mpRatio = this.maxMana > 0 ? Math.max(0, Math.min(1, this.mana / this.maxMana)) : 0;
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(95, 168, 255, 0.18)';
@@ -146,9 +175,9 @@ export class Scene {
     ctx.shadowColor = MANA_BLUE; ctx.shadowBlur = 6;
     ctx.fillStyle = HOT;
     ctx.textAlign = 'right';
-    ctx.fillText(`MP ${Math.round(this.mana)}/${this.maxMana}`, w - padX, topY + 14);
+    ctx.fillText(`MP ${Math.round(this.mana)}/${this.maxMana}`,
+      rightX + barW, topY + 14);
 
-    // HP
     const hpRatio = this.maxCoreHp > 0 ? Math.max(0, Math.min(1, this.coreHp / this.maxCoreHp)) : 0;
     const hpY = topY + 30;
     ctx.shadowBlur = 0;
@@ -158,22 +187,24 @@ export class Scene {
     ctx.fillRect(rightX, hpY + 4, barW * hpRatio, barH);
     ctx.shadowColor = HP_GREEN; ctx.shadowBlur = 6;
     ctx.fillStyle = HOT;
-    ctx.fillText(`HP ${this.coreHp}/${this.maxCoreHp}`, w - padX, hpY + 14);
+    ctx.fillText(`HP ${this.coreHp}/${this.maxCoreHp}`, rightX + barW, hpY + 14);
 
     // --- Active effects ---------------------------------------------------
     let effY = hpY + 30;
-    ctx.textAlign = 'right';
     if (this.shieldRemaining > 0) {
       ctx.shadowColor = CYAN; ctx.shadowBlur = 6;
       ctx.fillStyle = HOT;
-      ctx.fillText(`SHIELD ${this.shieldRemaining.toFixed(1)}s`, w - padX, effY);
+      ctx.fillText(`SHIELD ${this.shieldRemaining.toFixed(1)}s`, rightX + barW, effY);
       effY += 16;
     }
     if (this.slowRemaining > 0) {
       ctx.shadowColor = SLOW_TINT; ctx.shadowBlur = 8;
       ctx.fillStyle = SLOW_TINT;
-      ctx.fillText(`SLOW   ${this.slowRemaining.toFixed(1)}s`, w - padX, effY);
+      ctx.fillText(`SLOW   ${this.slowRemaining.toFixed(1)}s`, rightX + barW, effY);
     }
     ctx.restore();
+
+    // Help button (delegated to overlay so it can hit-test consistently)
+    if (helpOverlay) helpOverlay.drawHelpButton(ctx, w, _h);
   }
 }

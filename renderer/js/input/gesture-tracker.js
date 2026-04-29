@@ -20,6 +20,11 @@ const MIN_POINTS = 4;
 const MAX_POINTS = 512;
 const MIN_DURATION_MS = 30;
 const MAX_DURATION_MS = 5000;
+// A press shorter than this AND with displacement under TAP_MAX_MOVE_PX
+// becomes a TAP (basic single-target shot, no mana). Anything longer or
+// further is treated as a stroke.
+const TAP_MAX_DURATION_MS = 220;
+const TAP_MAX_MOVE_PX = 14;
 // Speed normalization cap — pixels/ms above this is clamped to 1.0.
 const SPEED_CAP_PX_PER_MS = 3.0;
 
@@ -131,6 +136,17 @@ export class GestureTracker {
     const duration = tEnd - this.tStart;
     const pts = this.points;
     this.points = [];
+
+    // Tap: short press, little movement → single basic shot.
+    if (pts.length > 0) {
+      const sx = pts[0][0], sy = pts[0][1];
+      const ex = pts[pts.length - 1][0], ey = pts[pts.length - 1][1];
+      const moved = Math.hypot(ex - sx, ey - sy);
+      if (duration <= TAP_MAX_DURATION_MS && moved <= TAP_MAX_MOVE_PX) {
+        this._emit('onTap', { x: ex, y: ey });
+        return;
+      }
+    }
 
     if (pts.length < MIN_POINTS || duration < MIN_DURATION_MS) {
       this._emit('onCancel', { reason: 'too_short' });
